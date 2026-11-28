@@ -69,8 +69,10 @@ def main():
     for i, (released, who) in enumerate(presses):
         limit = presses[i + 1][0] if i + 1 < len(presses) else released + 2
         after = [(t, name) for t, name in changes if released - 0.005 <= t < limit]
-        if len(after) > 1 and after[1][0] - released < 0.6:
-            doubles += 1  # вторая смена следом за первой — раскладку переключил ещё кто-то
+        # Вторая смена с другой раскладкой следом за первой — раскладку вернул кто-то ещё. Повтор уведомления
+        # с той же раскладкой (так бывает) двойным переключением не считается.
+        if any(name != after[0][1] and t - released < 0.6 for t, name in after[1:]):
+            doubles += 1
         change = after[0] if after else None
         stamp = datetime.fromtimestamp(released).strftime("%H:%M:%S.%f")[:-3]
         if change is None:
