@@ -1,6 +1,7 @@
-// Переключатель раскладки на 🌐: короткое нажатие включает следующую раскладку напрямую,
-// без меню macOS. Слушает только 🌐 и факт нажатия других клавиш — какие клавиши нажаты, не записывает
-// и в сеть не ходит (ТЗ, П14). Журнал — только системный (Console, подсистема ниже).
+// Переключатель раскладки на 🌐: раскладка меняется в момент нажатия 🌐, напрямую, без меню macOS;
+// сочетание с fn (стрелка, F-клавиша…) или долгое удержание возвращает её. Смотрит только на 🌐 и на вид других
+// клавиш (текст или сочетание) — какие клавиши нажаты, не записывает и в сеть не ходит (ТЗ, П14).
+// Журнал — только системный (Console, подсистема ниже).
 
 import Carbon
 import CoreGraphics
@@ -41,6 +42,13 @@ enum InputSources {
         let next = sources[(index + 1) % sources.count]
         TISSelectInputSource(next)
         return (current, id(next))
+    }
+
+    /// Включает раскладку с данным идентификатором; `false` — такой раскладки больше нет.
+    static func select(id target: String) -> Bool {
+        guard let source = selectable().first(where: { id($0) == target }) else { return false }
+        TISSelectInputSource(source)
+        return true
     }
 }
 
@@ -91,6 +99,15 @@ enum GlobeKeySetting {
 /// Коды 🌐: 63 — fn (kVK_Function); 179 — 🌐 на части клавиатур Apple.
 let globeKeyCodes: Set<Int64> = [63, 179]
 let otherModifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+/// Клавиши-сочетания с fn (П3): стрелки, F1–F20, Delete, ⌦, Esc, Return, Enter, Tab, Home, End, PageUp, PageDown, Help.
+let comboKeyCodes: Set<Int64> = [
+    123, 124, 125, 126,                                      // стрелки
+    122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111,  // F1–F12
+    105, 107, 113, 106, 64, 79, 80, 90,                      // F13–F20
+    51, 117, 53, 36, 76, 48, 115, 119, 116, 121, 114,        // Delete, ⌦, Esc, Return, Enter, Tab, Home…Help
+]
+/// Shift (левый и правый) во время удержания 🌐 — набор текста (П15); Ctrl, ⌥, ⌘, Caps Lock — сочетание.
+let shiftKeyCodes: Set<Int64> = [56, 60]
 let eventsOfInterest: CGEventMask =
     (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
 
@@ -98,6 +115,14 @@ var detector = GlobeTapDetector()
 var tap: CFMachPort?
 var tapSource: CFRunLoopSource?
 var active = false
+/// Раскладка до нажатия 🌐 — её возвращает откат (П3, П4).
+var layoutBeforePress: String?
+/// На этом нажатии 🌐 раскладку переключали — тогда в журнал пишется и отпускание (для замера, П6).
+var switchedThisPress = false
+
+func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+func stamp(_ date: Date = Date()) -> String { String(format: "%.3f", date.timeIntervalSince1970) }
 
 func handle(type: CGEventType, event: CGEvent) {
     switch type {
@@ -106,31 +131,48 @@ func handle(type: CGEventType, event: CGEvent) {
         log.info("перехват выключала система — включён обратно")
     case .flagsChanged:
         let code = event.getIntegerValueField(.keyboardEventKeycode)
-        guard globeKeyCodes.contains(code) else {
-            _ = detector.handle(.otherKey)
-            return
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        if event.flags.contains(.maskSecondaryFn) {
-            let held = !event.flags.intersection(otherModifiers).isEmpty
-            _ = detector.handle(.globeDown(time: now, otherModifiersHeld: held))
-        } else if detector.handle(.globeUp(time: now)) {
-            switchLayout(releasedAt: Date())
+        if globeKeyCodes.contains(code) {
+            if event.flags.contains(.maskSecondaryFn) {
+                let held = !event.flags.intersection(otherModifiers).isEmpty
+                perform(detector.handle(.globeDown(time: uptime(), otherModifiersHeld: held)))
+            } else {
+                perform(detector.handle(.globeUp(time: uptime())))
+                if switchedThisPress {
+                    log.info("release released=\(stamp(), privacy: .public)")
+                    switchedThisPress = false
+                }
+            }
+        } else {
+            let kind: GlobeTapDetector.KeyKind = shiftKeyCodes.contains(code) ? .text : .combo
+            perform(detector.handle(.key(time: uptime(), kind: kind)))
         }
     case .keyDown:
-        _ = detector.handle(.otherKey)
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        let kind: GlobeTapDetector.KeyKind = comboKeyCodes.contains(code) ? .combo : .text
+        perform(detector.handle(.key(time: uptime(), kind: kind)))
     default:
         break
     }
 }
 
-func switchLayout(releasedAt released: Date) {
-    guard let (from, to) = InputSources.selectNext() else {
-        log.error("переключать не на что: включена одна раскладка")
-        return
+func perform(_ action: GlobeTapDetector.Action) {
+    switch action {
+    case .none:
+        break
+    case .switchLayout:
+        let pressed = Date()
+        guard let (from, to) = InputSources.selectNext() else {
+            log.error("переключать не на что: включена одна раскладка")
+            return
+        }
+        layoutBeforePress = from
+        switchedThisPress = true
+        let ms = Date().timeIntervalSince(pressed) * 1000
+        log.info("switch pressed=\(stamp(pressed), privacy: .public) from=\(from, privacy: .public) to=\(to, privacy: .public) took_ms=\(ms, format: .fixed(precision: 1), privacy: .public)")
+    case .revert:
+        guard let previous = layoutBeforePress, InputSources.select(id: previous) else { return }
+        log.info("revert at=\(stamp(), privacy: .public) to=\(previous, privacy: .public)")
     }
-    let ms = Date().timeIntervalSince(released) * 1000
-    log.info("switch released=\(released.timeIntervalSince1970, format: .fixed(precision: 3), privacy: .public) from=\(from, privacy: .public) to=\(to, privacy: .public) took_ms=\(ms, format: .fixed(precision: 1), privacy: .public)")
 }
 
 func createTap() -> Bool {

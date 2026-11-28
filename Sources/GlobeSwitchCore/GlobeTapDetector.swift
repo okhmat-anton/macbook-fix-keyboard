@@ -1,45 +1,76 @@
 import Foundation
 
-/// Распознаёт короткое нажатие 🌐 (fn) без других клавиш — сигнал переключить раскладку.
-///
-/// Нажатие не считается, если вместе с 🌐 держали или нажимали другую клавишу (тогда 🌐 работает как fn)
-/// или если 🌐 держали дольше `maxTapDuration`.
+/// Решает, что делать с раскладкой при нажатиях 🌐 (fn): переключить её в момент нажатия 🌐 и вернуть,
+/// если нажатие оказалось сочетанием с fn или долгим удержанием (ТЗ: П1, П3, П4, П15).
 public struct GlobeTapDetector {
+    /// Клавиша, нажатая, пока держат 🌐.
+    public enum KeyKind: Equatable {
+        /// Буква, цифра, знак, пробел или Shift — набор текста.
+        case text
+        /// Стрелка, F-клавиша, Delete, Esc, Return, Tab, Home/End/PageUp/PageDown, Ctrl, ⌥, ⌘ — сочетание с fn.
+        case combo
+    }
+
     public enum Event: Equatable {
         /// 🌐 нажата; `otherModifiersHeld` — в этот момент уже держат Shift, Ctrl, ⌥ или ⌘.
         case globeDown(time: TimeInterval, otherModifiersHeld: Bool)
         /// 🌐 отпущена.
         case globeUp(time: TimeInterval)
-        /// Нажата любая другая клавиша или модификатор.
-        case otherKey
+        /// Нажата другая клавиша.
+        case key(time: TimeInterval, kind: KeyKind)
+    }
+
+    public enum Action: Equatable {
+        case none
+        /// Включить следующую раскладку.
+        case switchLayout
+        /// Вернуть раскладку, которая была до нажатия 🌐.
+        case revert
     }
 
     public let maxTapDuration: TimeInterval
-    private var downTime: TimeInterval?
-    private var spoiled = false
+
+    private enum State: Equatable {
+        case idle
+        /// Раскладку переключили при нажатии 🌐, исход ещё не ясен.
+        case switched(down: TimeInterval)
+        /// Набор внахлёст: раскладка остаётся новой, дальше ничего не меняем.
+        case kept
+        /// Раскладку вернули или не трогали — до отпускания 🌐 больше ничего не делаем.
+        case done
+    }
+
+    private var state: State = .idle
 
     public init(maxTapDuration: TimeInterval = 0.5) {
         self.maxTapDuration = maxTapDuration
     }
 
-    /// Возвращает `true`, когда событие завершило короткое нажатие 🌐 — пора переключать раскладку.
-    public mutating func handle(_ event: Event) -> Bool {
+    public mutating func handle(_ event: Event) -> Action {
         switch event {
         case let .globeDown(time, otherModifiersHeld):
-            downTime = time
-            spoiled = otherModifiersHeld
-            return false
-        case .otherKey:
-            if downTime != nil { spoiled = true }
-            return false
-        case let .globeUp(time):
-            defer {
-                downTime = nil
-                spoiled = false
+            if otherModifiersHeld {
+                state = .done
+                return .none
             }
-            guard let down = downTime, !spoiled else { return false }
-            let held = time - down
-            return held >= 0 && held <= maxTapDuration
+            state = .switched(down: time)
+            return .switchLayout
+
+        case let .key(time, kind):
+            guard case let .switched(down) = state else { return .none }
+            if kind == .text, time - down <= maxTapDuration {
+                state = .kept
+                return .none
+            }
+            state = .done
+            return .revert
+
+        case let .globeUp(time):
+            defer { state = .idle }
+            if case let .switched(down) = state, time - down > maxTapDuration {
+                return .revert
+            }
+            return .none
         }
     }
 }

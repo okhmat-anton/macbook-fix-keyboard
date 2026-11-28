@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Таблица замера для scripts/measure.sh.
+"""Таблица замера для scripts/measure.sh (ТЗ, П6, П7).
 
-Вход: события журнала (ndjson: нажатия клавиш от WindowServer, нажатия 🌐 — от переключателя или меню macOS)
-и смены раскладки («<секунды с 1970> <раскладка>»). Какие клавиши нажаты, во входе нет.
+Вход: события журнала (ndjson: нажатия клавиш от WindowServer; нажатие, отпускание и откат 🌐 — от переключателя;
+нажатия 🌐, которые обработало меню macOS) и смены раскладки («<секунды с 1970> <раскладка>»).
+Какие клавиши нажаты, во входе нет.
 """
 import json
 import re
@@ -10,8 +11,8 @@ import statistics
 import sys
 from datetime import datetime
 
-TARGET_MS = 30  # ТЗ, П7
 MIN_PRESSES = 5
+GAP = 0.6  # за сколько секунд после нажатия ищем смену раскладки и откаты
 
 
 def parse_time(value: str) -> float:
@@ -19,7 +20,7 @@ def parse_time(value: str) -> float:
 
 
 def read_events(path):
-    presses, key_downs = [], []
+    found = {"press": [], "release": [], "revert": [], "key": [], "macos": []}
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if not line.startswith("{"):
@@ -30,14 +31,17 @@ def read_events(path):
             except (ValueError, KeyError, TypeError):
                 continue  # служебные строки журнала без времени
             if "kCGSEventKeyDown" in message:
-                key_downs.append(when)
+                found["key"].append(when)
             elif "Globe key is dispatched" in message:
-                presses.append((when, "меню macOS"))
+                found["macos"].append(when)
             else:
-                match = re.search(r"switch released=([\d.]+)", message)
-                if match:
-                    presses.append((float(match.group(1)), "переключатель"))
-    return sorted(presses), sorted(key_downs)
+                for kind, pattern in (("press", r"switch pressed=([\d.]+)"),
+                                      ("release", r"release released=([\d.]+)"),
+                                      ("revert", r"revert at=([\d.]+)")):
+                    match = re.search(pattern, message)
+                    if match:
+                        found[kind].append(float(match.group(1)))
+    return {kind: sorted(times) for kind, times in found.items()}
 
 
 def read_changes(path):
@@ -50,66 +54,90 @@ def read_changes(path):
     return sorted(changes)
 
 
+def first(items, start, end):
+    return next((x for x in items if start <= (x[0] if isinstance(x, tuple) else x) < end), None)
+
+
+def clock(t):
+    return datetime.fromtimestamp(t).strftime("%H:%M:%S.%f")[:-3]
+
+
 def main():
-    presses, key_downs = read_events(sys.argv[1])
+    ev = read_events(sys.argv[1])
     changes = read_changes(sys.argv[2])
-    # «Globe key is dispatched» WindowServer пишет на каждое нажатие 🌐, даже когда «Нажатие клавиши 🌐» —
-    # «Ничего не делать». Нажатием через меню macOS считаем его, только если рядом нет строки переключателя.
-    by_switcher = [t for t, who in presses if who == "переключатель"]
-    presses = [(t, who) for t, who in presses
-               if who == "переключатель" or not any(abs(t - s) < 0.1 for s in by_switcher)]
-    if not presses:
+    presses = ev["press"]
+    rows, problems = [], []
+    kept = reverted = lost_total = doubles = late = 0
+    delays = []
+
+    for i, pressed in enumerate(presses):
+        limit = presses[i + 1] if i + 1 < len(presses) else pressed + 2
+        released = first(ev["release"], pressed, limit)
+        if first(ev["revert"], pressed, limit) is not None:
+            reverted += 1
+            rows.append((pressed, "сочетание или долгое удержание — раскладка вернулась", False))
+            continue
+        kept += 1
+        after = [c for c in changes if pressed - 0.005 <= c[0] < limit]
+        if not after:
+            problems.append(pressed)
+            rows.append((pressed, "раскладка не сменилась", True))
+            continue
+        change_t, layout = after[0]
+        delay = max(0.0, (change_t - pressed) * 1000)
+        delays.append(delay)
+        in_time = released is None or change_t <= released
+        lost = sum(1 for k in ev["key"] if pressed < k < change_t)
+        lost_total += lost
+        double = any(name != layout and t - pressed < GAP for t, name in after[1:])
+        doubles += double
+        late += not in_time
+        bad = lost or double or not in_time
+        if bad:
+            problems.append(pressed)
+        held = f"{(released - pressed) * 1000:.0f} мс" if released else "—"
+        note = f"смена через {delay:.0f} мс, держали {held}, " + ("успела до отпускания" if in_time else "ПОСЛЕ отпускания")
+        note += f", букв в старой раскладке: {lost}" + (", раскладка вернулась сама" if double else "") + f" → {layout}"
+        rows.append((pressed, note, bad))
+
+    # Нажатия, которые обработало меню macOS: переключатель тогда не работал. Строку «Globe key is dispatched»
+    # WindowServer пишет и при работающем переключателе — такие (между нажатием и отпусканием) не считаем.
+    spans = [(p, (first(ev["release"], p, p + 2) or p + GAP) + 0.05) for p in presses]
+    macos = [d for d in ev["macos"] if not any(start - 0.05 <= d <= end for start, end in spans)]
+    for d in macos:
+        rows.append((d, "обработало меню macOS — переключатель не работал", True))
+
+    if not presses and not macos:
         print("Нажатий 🌐 не записано. Запустите замер ещё раз и переключайте раскладку 🌐.")
         return
 
-    print(f"{'Нажатие 🌐':<14}{'Кто переключил':<17}{'Смена через':>13}{'Букв в старой':>15}  Стала")
-    show_all = len(presses) <= 12  # много нажатий — в таблице только те, где что-то не так
-    hidden = 0
-    delays, lost, misses, doubles = [], 0, 0, 0
-    for i, (released, who) in enumerate(presses):
-        limit = presses[i + 1][0] if i + 1 < len(presses) else released + 2
-        after = [(t, name) for t, name in changes if released - 0.005 <= t < limit]
-        # Вторая смена с другой раскладкой следом за первой — раскладку вернул кто-то ещё. Повтор уведомления
-        # с той же раскладкой (так бывает) двойным переключением не считается.
-        if any(name != after[0][1] and t - released < 0.6 for t, name in after[1:]):
-            doubles += 1
-        change = after[0] if after else None
-        stamp = datetime.fromtimestamp(released).strftime("%H:%M:%S.%f")[:-3]
-        if change is None:
-            misses += 1
-            print(f"{stamp:<14}{who:<17}{'не сменилась':>13}{'—':>15}  —")
-            continue
-        delay_ms = max(0.0, (change[0] - released) * 1000)
-        old = sum(1 for k in key_downs if released < k < change[0])
-        delays.append(delay_ms)
-        lost += old
-        if show_all or delay_ms > TARGET_MS or old:
-            print(f"{stamp:<14}{who:<17}{delay_ms:>10.0f} мс{old:>15}  {change[1]}")
-        else:
-            hidden += 1
-
+    rows.sort()
+    show_all = len(rows) <= 12
+    for t, note, bad in rows:
+        if show_all or bad:
+            print(f"{clock(t)}  {note}")
+    hidden = sum(1 for _, _, bad in rows if not bad) if not show_all else 0
     if hidden:
-        print(f"…и ещё {hidden} нажатий без замечаний: смена не позже {TARGET_MS} мс, букв в старой раскладке нет.")
+        print(f"…и ещё {hidden} нажатий без замечаний.")
     print()
-    summary = f"Нажатий: {len(presses)}"
+
+    summary = f"Нажатий 🌐: {len(presses) + len(macos)}; переключений: {kept}"
     if delays:
-        summary += f"; смена раскладки — медиана {statistics.median(delays):.0f} мс, максимум {max(delays):.0f} мс"
-    summary += f"; букв в старой раскладке: {lost}"
-    if misses:
-        summary += f"; без смены раскладки: {misses}"
+        summary += f" — смена раскладки через {statistics.median(delays):.0f} мс после нажатия (медиана), " \
+                   f"максимум {max(delays):.0f} мс; после отпускания: {late}"
+    summary += f"; букв в старой раскладке: {lost_total}"
+    if reverted:
+        summary += f"; сочетаний и долгих удержаний: {reverted}"
     if doubles:
-        summary += f"; двойных переключений: {doubles}"
+        summary += f"; раскладка возвращалась сама: {doubles}"
+    if macos:
+        summary += f"; через меню macOS: {len(macos)}"
     print(summary + ".")
-    if doubles:
-        print("Внимание: после нажатия раскладка менялась дважды — её переключает ещё и меню macOS.")
-    if any(who == "меню macOS" for _, who in presses):
-        print("Часть нажатий обработало меню macOS — переключатель в это время не работал.")
-    if len(presses) < MIN_PRESSES:
-        print(f"Нажатий меньше {MIN_PRESSES} — для приёмки повторите замер и переключайтесь чаще.")
-    ok = (len(presses) >= MIN_PRESSES and not misses and not doubles and lost == 0
-          and delays and max(delays) <= TARGET_MS)
-    print(f"Цель ТЗ (П7): смена не позже {TARGET_MS} мс и ни одной буквы в старой раскладке — "
-          + ("выполнено." if ok else "не выполнено."))
+    if kept < MIN_PRESSES:
+        print(f"Переключений меньше {MIN_PRESSES} — для приёмки повторите замер и переключайтесь чаще.")
+    ok = kept >= MIN_PRESSES and not problems
+    print("Цель ТЗ (П7): у каждого короткого нажатия раскладка сменилась до отпускания 🌐 и ни одной буквы "
+          "в старой раскладке — " + ("выполнено." if ok else "не выполнено."))
 
 
 if __name__ == "__main__":
