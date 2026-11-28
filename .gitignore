@@ -5,3 +5,7 @@
 # macOS и редакторы
 .DS_Store
 .idea/
+
+# сборка
+.build/
+build/
