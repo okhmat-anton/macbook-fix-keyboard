@@ -4,6 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Установленный переключатель уже работает сам; второй переключал бы раскладку дважды на одно нажатие.
+if launchctl print "gui/$(id -u)/local.macbook-fix-keyboard.globe-switch" >/dev/null 2>&1; then
+  echo "Переключатель уже установлен и работает сам — run.sh не нужен. Удалить: ./scripts/uninstall.sh" >&2
+  exit 1
+fi
+
 ./scripts/build.sh
 APP="$PWD/build/GlobeSwitch.app"
 BIN="$APP/Contents/MacOS/GlobeSwitch"

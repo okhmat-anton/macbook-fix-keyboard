@@ -13,6 +13,7 @@ from datetime import datetime
 
 MIN_PRESSES = 5
 GAP = 0.6  # за сколько секунд после нажатия ищем смену раскладки и откаты
+FLICK = 0.03  # щелчок короче 30 мс может отпустить 🌐 раньше смены — не замечание (ТЗ, П7, решение 4)
 
 
 def parse_time(value: str) -> float:
@@ -86,7 +87,7 @@ def main():
         change_t, layout = after[0]
         delay = max(0.0, (change_t - pressed) * 1000)
         delays.append(delay)
-        in_time = released is None or change_t <= released
+        in_time = released is None or change_t <= released or released - pressed < FLICK
         lost = sum(1 for k in ev["key"] if pressed < k < change_t)
         lost_total += lost
         double = any(name != layout and t - pressed < GAP for t, name in after[1:])
@@ -136,8 +137,8 @@ def main():
     if kept < MIN_PRESSES:
         print(f"Переключений меньше {MIN_PRESSES} — для приёмки повторите замер и переключайтесь чаще.")
     ok = kept >= MIN_PRESSES and not problems
-    print("Цель ТЗ (П7): у каждого короткого нажатия раскладка сменилась до отпускания 🌐 и ни одной буквы "
-          "в старой раскладке — " + ("выполнено." if ok else "не выполнено."))
+    print("Цель ТЗ (П7): ни одной буквы в старой раскладке, и раскладка сменилась до отпускания 🌐 "
+          "(кроме щелчков короче 30 мс) — " + ("выполнено." if ok else "не выполнено."))
 
 
 if __name__ == "__main__":
