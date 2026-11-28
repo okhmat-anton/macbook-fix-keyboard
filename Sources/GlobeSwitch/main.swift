@@ -60,11 +60,26 @@ enum GlobeKeySetting {
     static let domain = "com.apple.HIToolbox" as CFString
     static let key = "AppleFnUsageType" as CFString
     static let doNothing = 0
+    static let changeInputSource = 1
     static let absent = -1  // ключа не было — значение macOS по умолчанию
     static let savedKey = "previousAppleFnUsageType"
+    static let savedDefaultKey = "previousFnUsageDefault"  // macOS 15: что 🌐 делала по умолчанию, когда ключа не было
     // Свои настройки приложения (~/Library/Preferences/<id приложения>.plist). Не `UserDefaults(suiteName:)`:
     // с именем, равным идентификатору самого приложения, он возвращает nil.
     static let store = UserDefaults.standard
+
+    // macOS 15 и раньше: меню 🌐 (TextInputSwitcher) не замечает запись в настройки — помнит прежнее значение и
+    // переключает раскладку само, вдобавок к переключателю. Там значение ставится ещё и системной функцией, как в
+    // Настройках: она сообщает о смене всем. На macOS 26 запись замечается сразу — там всё как было. Порог — 15:
+    // программам, собранным со старым SDK, macOS 26 называет себя версией 16.
+    private static let toolbox: UnsafeMutableRawPointer? =
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion <= 15
+        ? dlopen("/System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/HIToolbox", RTLD_NOW)
+        : nil
+    private static let systemGet = toolbox.flatMap { dlsym($0, "TISGetFnUsageType") }
+        .map { unsafeBitCast($0, to: (@convention(c) () -> Int32).self) }
+    private static let systemUpdate = toolbox.flatMap { dlsym($0, "TISUpdateFnUsageType") }
+        .map { unsafeBitCast($0, to: (@convention(c) (Int32) -> Int32).self) }
 
     static func read() -> Int? {
         CFPreferencesAppSynchronize(domain)
@@ -72,6 +87,7 @@ enum GlobeKeySetting {
     }
 
     static func write(_ value: Int?) {
+        if let value, let systemUpdate { _ = systemUpdate(Int32(value)) }  // macOS 15
         CFPreferencesSetAppValue(key, value.map { NSNumber(value: $0) }, domain)
         CFPreferencesAppSynchronize(domain)
     }
@@ -79,7 +95,9 @@ enum GlobeKeySetting {
     /// Запоминает прежнее значение — только если ещё не запомнено — и ставит «Ничего не делать».
     static func takeOver() {
         if store.object(forKey: savedKey) == nil {
-            store.set(read() ?? absent, forKey: savedKey)
+            let previous = read()
+            store.set(previous ?? absent, forKey: savedKey)
+            if previous == nil, let systemGet { store.set(Int(systemGet()), forKey: savedDefaultKey) }  // macOS 15
         }
         write(doNothing)
         log.info("«Нажатие клавиши 🌐» — «Ничего не делать», прежнее значение \(store.integer(forKey: savedKey), privacy: .public)")
@@ -88,8 +106,14 @@ enum GlobeKeySetting {
     /// Возвращает прежнее значение и забывает его. Нечего возвращать — ничего не делает.
     static func restore() {
         guard let saved = store.object(forKey: savedKey) as? Int else { return }
+        if saved == absent, let systemUpdate {
+            // macOS 15: ключа не было — сначала ставим действовавшее по умолчанию, чтобы меню 🌐 узнало о смене;
+            // ключ убирается ниже, как было до установки.
+            _ = systemUpdate(Int32(store.object(forKey: savedDefaultKey) as? Int ?? changeInputSource))
+        }
         write(saved == absent ? nil : saved)
         store.removeObject(forKey: savedKey)
+        store.removeObject(forKey: savedDefaultKey)
         log.info("«Нажатие клавиши 🌐» возвращено: \(saved, privacy: .public)")
     }
 }
