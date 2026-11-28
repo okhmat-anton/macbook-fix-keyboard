@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:macbook-fix-keyboard}",
+            "name": "Debug globe-switch",
+            "target": "globe-switch",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug globe-switch"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:macbook-fix-keyboard}",
+            "name": "Release globe-switch",
+            "target": "globe-switch",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release globe-switch"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:macbook-fix-keyboard}",
+            "name": "Debug globe-measure-watch",
+            "target": "globe-measure-watch",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug globe-measure-watch"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:macbook-fix-keyboard}",
+            "name": "Release globe-measure-watch",
+            "target": "globe-measure-watch",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release globe-measure-watch"
+        }
+    ]
+}
