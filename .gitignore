@@ -9,3 +9,4 @@
 # сборка
 .build/
 build/
+__pycache__/
