@@ -21,7 +21,7 @@ if [ -z "$PID" ]; then
   exit 1
 fi
 
-/usr/bin/log stream --style compact --predicate 'subsystem == "local.macbook-fix-keyboard.globe-switch"' &
+/usr/bin/log stream --level info --style compact --predicate 'subsystem == "local.macbook-fix-keyboard.globe-switch"' &
 LOG_PID=$!
 
 stop() {

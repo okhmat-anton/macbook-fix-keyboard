@@ -21,7 +21,7 @@
 - Пока переключатель работает, в Настройки → Клавиатура у «Нажатие клавиши 🌐» стоит «Ничего не делать»;
   при остановке возвращается прежнее значение.
 - Переключатель не записывает нажатия клавиш и не ходит в сеть. Журнал — только системный:
-  `log stream --predicate 'subsystem == "local.macbook-fix-keyboard.globe-switch"'`.
+  `log stream --level info --predicate 'subsystem == "local.macbook-fix-keyboard.globe-switch"'`.
 
 ## Разработка
 

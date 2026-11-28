@@ -26,9 +26,9 @@ def read_events(path):
                 continue
             try:
                 event = json.loads(line)
-            except ValueError:
-                continue
-            message, when = event.get("eventMessage", ""), parse_time(event["timestamp"])
+                message, when = event.get("eventMessage", ""), parse_time(event["timestamp"])
+            except (ValueError, KeyError, TypeError):
+                continue  # служебные строки журнала без времени
             if "kCGSEventKeyDown" in message:
                 key_downs.append(when)
             elif "Globe key is dispatched" in message:

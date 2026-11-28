@@ -54,7 +54,9 @@ enum GlobeKeySetting {
     static let doNothing = 0
     static let absent = -1  // ключа не было — значение macOS по умолчанию
     static let savedKey = "previousAppleFnUsageType"
-    static let store = UserDefaults(suiteName: subsystem)!
+    // Свои настройки приложения (~/Library/Preferences/<id приложения>.plist). Не `UserDefaults(suiteName:)`:
+    // с именем, равным идентификатору самого приложения, он возвращает nil.
+    static let store = UserDefaults.standard
 
     static func read() -> Int? {
         CFPreferencesAppSynchronize(domain)
