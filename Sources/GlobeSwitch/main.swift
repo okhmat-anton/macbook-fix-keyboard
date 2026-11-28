@@ -197,6 +197,12 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
 }
 
 log.info("запуск")
+// Без этого macOS усыпляет фоновую программу (App Nap) и будит её с задержкой — переключение запаздывает.
+let latencyActivity = ProcessInfo.processInfo.beginActivity(
+    options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+    reason: "Мгновенное переключение раскладки по 🌐"
+)
+_ = InputSources.selectable()  // прогрев: первый запрос списка раскладок медленнее остальных
 if !CGPreflightListenEventAccess() {
     log.info("жду разрешения «Мониторинг ввода»")
     _ = CGRequestListenEventAccess()

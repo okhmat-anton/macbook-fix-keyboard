@@ -53,15 +53,25 @@ def read_changes(path):
 def main():
     presses, key_downs = read_events(sys.argv[1])
     changes = read_changes(sys.argv[2])
+    # «Globe key is dispatched» WindowServer пишет на каждое нажатие 🌐, даже когда «Нажатие клавиши 🌐» —
+    # «Ничего не делать». Нажатием через меню macOS считаем его, только если рядом нет строки переключателя.
+    by_switcher = [t for t, who in presses if who == "переключатель"]
+    presses = [(t, who) for t, who in presses
+               if who == "переключатель" or not any(abs(t - s) < 0.1 for s in by_switcher)]
     if not presses:
         print("Нажатий 🌐 не записано. Запустите замер ещё раз и переключайте раскладку 🌐.")
         return
 
     print(f"{'Нажатие 🌐':<14}{'Кто переключил':<17}{'Смена через':>13}{'Букв в старой':>15}  Стала")
-    delays, lost, misses = [], 0, 0
+    show_all = len(presses) <= 12  # много нажатий — в таблице только те, где что-то не так
+    hidden = 0
+    delays, lost, misses, doubles = [], 0, 0, 0
     for i, (released, who) in enumerate(presses):
         limit = presses[i + 1][0] if i + 1 < len(presses) else released + 2
-        change = next(((t, name) for t, name in changes if released - 0.005 <= t < limit), None)
+        after = [(t, name) for t, name in changes if released - 0.005 <= t < limit]
+        if len(after) > 1 and after[1][0] - released < 0.6:
+            doubles += 1  # вторая смена следом за первой — раскладку переключил ещё кто-то
+        change = after[0] if after else None
         stamp = datetime.fromtimestamp(released).strftime("%H:%M:%S.%f")[:-3]
         if change is None:
             misses += 1
@@ -71,8 +81,13 @@ def main():
         old = sum(1 for k in key_downs if released < k < change[0])
         delays.append(delay_ms)
         lost += old
-        print(f"{stamp:<14}{who:<17}{delay_ms:>10.0f} мс{old:>15}  {change[1]}")
+        if show_all or delay_ms > TARGET_MS or old:
+            print(f"{stamp:<14}{who:<17}{delay_ms:>10.0f} мс{old:>15}  {change[1]}")
+        else:
+            hidden += 1
 
+    if hidden:
+        print(f"…и ещё {hidden} нажатий без замечаний: смена не позже {TARGET_MS} мс, букв в старой раскладке нет.")
     print()
     summary = f"Нажатий: {len(presses)}"
     if delays:
@@ -80,12 +95,17 @@ def main():
     summary += f"; букв в старой раскладке: {lost}"
     if misses:
         summary += f"; без смены раскладки: {misses}"
+    if doubles:
+        summary += f"; двойных переключений: {doubles}"
     print(summary + ".")
-    if any(who == "меню macOS" for _, who in presses) and any(who == "переключатель" for _, who in presses):
-        print("Внимание: раскладку переключало и меню macOS — «Нажатие клавиши 🌐» не стоит «Ничего не делать».")
+    if doubles:
+        print("Внимание: после нажатия раскладка менялась дважды — её переключает ещё и меню macOS.")
+    if any(who == "меню macOS" for _, who in presses):
+        print("Часть нажатий обработало меню macOS — переключатель в это время не работал.")
     if len(presses) < MIN_PRESSES:
         print(f"Нажатий меньше {MIN_PRESSES} — для приёмки повторите замер и переключайтесь чаще.")
-    ok = len(presses) >= MIN_PRESSES and not misses and lost == 0 and delays and max(delays) <= TARGET_MS
+    ok = (len(presses) >= MIN_PRESSES and not misses and not doubles and lost == 0
+          and delays and max(delays) <= TARGET_MS)
     print(f"Цель ТЗ (П7): смена не позже {TARGET_MS} мс и ни одной буквы в старой раскладке — "
           + ("выполнено." if ok else "не выполнено."))
 
