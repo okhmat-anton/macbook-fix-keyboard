@@ -1,19 +1,13 @@
 #!/bin/bash
 # Удаление: убирает переключатель из автозапуска и с диска, возвращает «Нажатие клавиши 🌐» как было до установки.
 set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/common.sh
 
-LABEL=local.macbook-fix-keyboard.globe-switch
 APP="$HOME/Applications/GlobeSwitch.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-DOMAIN="gui/$(id -u)"
 
-# Штатная остановка — переключатель сам вернёт «Нажатие клавиши 🌐».
-launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-pkill -TERM -f "GlobeSwitch.app/Contents/MacOS/GlobeSwitch" 2>/dev/null || true
-for _ in $(seq 1 25); do
-  pgrep -f "GlobeSwitch.app/Contents/MacOS/GlobeSwitch" >/dev/null || break
-  sleep 0.2
-done
+stop_switcher
 
 # Если переключатель упал и не успел вернуть настройку — возвращаем по запомненному им значению.
 if SAVED=$(defaults read "$LABEL" previousAppleFnUsageType 2>/dev/null); then

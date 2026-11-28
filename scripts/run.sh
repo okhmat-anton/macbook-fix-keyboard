@@ -3,9 +3,10 @@
 # Ctrl+C — остановить; «Нажатие клавиши 🌐» в Настройках вернётся как было.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/common.sh
 
 # Установленный переключатель уже работает сам; второй переключал бы раскладку дважды на одно нажатие.
-if launchctl print "gui/$(id -u)/local.macbook-fix-keyboard.globe-switch" >/dev/null 2>&1; then
+if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
   echo "Переключатель уже установлен и работает сам — run.sh не нужен. Удалить: ./scripts/uninstall.sh" >&2
   exit 1
 fi
